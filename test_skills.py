@@ -1,4 +1,4 @@
-import contextlib, io, shutil, subprocess, sys, tempfile, unittest
+import contextlib, io, pathlib, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -85,7 +85,7 @@ class T(unittest.TestCase):
                 self.run_cli("add", "ok", "--agent", "claude")
         self.assertNotIn("v2", (self.dst / "ok" / "SKILL.md").read_text(encoding="utf-8"))
         self.assertEqual(self.run_cli("remove", "ok", "--agent", "claude"), 0)  # still recognised as clean
-        self.assertFalse(list(self.dst.glob(".ok*.tmp")))
+        self.assertFalse(list(self.dst.glob(".ok.*")))
 
     def test_link_inside_install_is_reported_as_conflict(self):
         self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 0)
@@ -100,6 +100,20 @@ class T(unittest.TestCase):
             self.assertEqual(self.run_cli("remove", "ok", "--agent", "claude"), 1)
         self.assertIn("CONFLICT", err.getvalue())
         self.assertTrue((self.dst / "ok" / "SKILL.md").is_file())
+
+    def test_users_hidden_dir_is_never_touched(self):
+        mine = self.dst / ".ok.tmp"
+        mine.mkdir(parents=True)
+        (mine / "keep.txt").write_text("mine", encoding="utf-8")
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 0)
+        self.assertEqual((mine / "keep.txt").read_text(encoding="utf-8"), "mine")
+
+    def test_failed_swap_leaves_no_staging_dir(self):
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 0)
+        with mock.patch.object(pathlib.Path, "rename", side_effect=OSError("locked")):
+            with self.assertRaises(OSError):
+                self.run_cli("add", "ok", "--agent", "claude")
+        self.assertEqual([p.name for p in self.dst.iterdir() if p.name.startswith(".ok.")], [])
 
 
 if __name__ == "__main__":

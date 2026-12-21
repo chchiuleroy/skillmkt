@@ -5,7 +5,7 @@ Distilled from Uber's agent-skill marketplace: one git repo of SKILL.md folders,
 a thin installer, a small linter. Install = copy (no symlinks); a hash manifest
 per destination keeps us from overwriting or deleting files the user edited.
 """
-import argparse, hashlib, json, re, shutil, sys
+import argparse, hashlib, json, re, shutil, sys, tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent / "skills"
@@ -127,21 +127,20 @@ def main():
         man = load(d)
         d.mkdir(parents=True, exist_ok=True)
         for n in names:
-            t, new, st = d / n, d / f".{n}.tmp", state(d, n)
+            t, st = d / n, state(d, n)
             if a.cmd == "remove" and st == "absent":
                 print(f"{ag}: {n} not installed")
                 continue
             if a.cmd == "add":
-                shutil.rmtree(new, ignore_errors=True)
+                new = Path(tempfile.mkdtemp(prefix=f".{n}.", dir=d))  # unique name: never reuses a user's dir
                 try:  # stage first: a failed copy must leave the old install and manifest intact
-                    shutil.copytree(REPO / n, new)
+                    shutil.copytree(REPO / n, new, dirs_exist_ok=True)
                     man[n] = files(new)
-                except BaseException:
-                    shutil.rmtree(new, ignore_errors=True)
-                    raise
-                if st == "clean":
-                    shutil.rmtree(t)
-                new.rename(t)
+                    if st == "clean":
+                        shutil.rmtree(t)
+                    new.rename(t)
+                finally:
+                    shutil.rmtree(new, ignore_errors=True)  # no-op once renamed
             else:
                 shutil.rmtree(t)
                 man.pop(n, None)

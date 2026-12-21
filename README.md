@@ -24,8 +24,8 @@ Defaults: `~/.claude/skills` (Claude Code), `~/.codex/skills` (Codex). Check you
 - **Copy, never link.** Source skills containing symlinks/junctions are refused; install targets that are links count as modified.
 - **Won't clobber your edits.** Each destination keeps `.skillmkt.json` (sha256 per file). `add`/`remove` only touch a skill that is
   installed by this tool and byte-identical to the record; otherwise they print `CONFLICT` and change nothing.
-- **Staged install.** `add` copies to `.<name>.tmp` first and swaps only after the copy and hashing succeed, so a failed update keeps the old install; the manifest is saved after each skill.
+- **Staged install.** `add` copies to a unique hidden temp dir (`.<name>.XXXX`, cleaned up on any failure) first and swaps only after the copy and hashing succeed, so a failed update keeps the old install; the manifest is saved after each skill.
 - **Lint errors** (block `add`): missing `SKILL.md`/frontmatter, `name` != folder name, empty `description`, body >= 500 lines.
   **Warnings**: no numbered steps, no failure-handling text. A pass is a format check, not proof the skill works.
 
-Limits: no concurrency lock on the manifest; Codex skill discovery paths are not verified against Codex docs here.
+Limits: the swap (delete old, rename new) and the manifest write are separate steps, so a crash or write error between them can leave an install the tool no longer recognises (it then reports CONFLICT; fix by hand); no concurrency lock on the manifest; Codex skill discovery paths are not verified against Codex docs here.
