@@ -1,4 +1,5 @@
-import subprocess, sys, tempfile, unittest
+import contextlib, io, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
 from pathlib import Path
 
 import skills
@@ -75,6 +76,30 @@ class T(unittest.TestCase):
             self.skipTest("cannot create junction")
         self.assertEqual(self.run_cli("add", "evil", "--agent", "claude"), 1)
         self.assertFalse((self.dst / "evil").exists())
+
+    def test_failed_update_keeps_old_install(self):
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 0)
+        self.mk("ok", GOOD.format(n="ok") + "v2\n")
+        with mock.patch.object(shutil, "copytree", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.run_cli("add", "ok", "--agent", "claude")
+        self.assertNotIn("v2", (self.dst / "ok" / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.run_cli("remove", "ok", "--agent", "claude"), 0)  # still recognised as clean
+        self.assertFalse(list(self.dst.glob(".ok*.tmp")))
+
+    def test_link_inside_install_is_reported_as_conflict(self):
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 0)
+        try:
+            ok = subprocess.run(["cmd", "/c", "mklink", "/J", str(self.dst / "ok" / "jn"), str(self.tmp)], capture_output=True).returncode == 0
+        except FileNotFoundError:
+            ok = False
+        if not ok:
+            self.skipTest("cannot create junction")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_cli("remove", "ok", "--agent", "claude"), 1)
+        self.assertIn("CONFLICT", err.getvalue())
+        self.assertTrue((self.dst / "ok" / "SKILL.md").is_file())
 
 
 if __name__ == "__main__":

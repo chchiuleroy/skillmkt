@@ -15,11 +15,11 @@ NAME = re.compile(r"[A-Za-z0-9][\w.-]*")
 
 
 def files(d):
-    """{relpath: sha256 | 'dir'} for everything under d; exits on any link, d itself included."""
+    """{relpath: sha256 | 'dir'} for everything under d; ValueError on any link, d itself included."""
     out = {}
     for p in [d, *sorted(d.rglob("*"))]:
         if p.is_symlink() or p.is_junction():
-            sys.exit(f"refusing link: {p}")
+            raise ValueError(f"refusing link: {p}")
         if p.is_file():
             out[p.relative_to(d).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
         elif p != d:
@@ -67,9 +67,12 @@ def state(dst, name):
     rec = load(dst).get(name)
     if rec is None:
         return "not installed by skills.py"
-    if t.is_symlink() or t.is_junction() or files(t) != rec:
+    if t.is_symlink() or t.is_junction():
         return "modified locally"
-    return "clean"
+    try:
+        return "clean" if files(t) == rec else "modified locally"
+    except ValueError:
+        return "contains a link"
 
 
 def targets(a):
@@ -111,7 +114,10 @@ def main():
                 sys.exit(f"no such skill: {n}")
             if any(lvl == "E" for lvl, _ in lint(n)):
                 sys.exit(f"lint errors in {n}; run: skills.py lint {n}")
-            files(REPO / n)  # exits on links BEFORE copytree would follow them
+            try:
+                files(REPO / n)  # must run BEFORE copytree, which would follow links
+            except ValueError as e:
+                sys.exit(str(e))
     conflicts = [(ag, d, n, st) for ag, d in dsts for n in names if (st := state(d, n)) not in ("absent", "clean")]
     for ag, d, n, st in conflicts:
         print(f"CONFLICT {ag}: {d / n} ({st})", file=sys.stderr)
@@ -119,22 +125,28 @@ def main():
         sys.exit(1)
     for ag, d in dsts:
         man = load(d)
+        d.mkdir(parents=True, exist_ok=True)
         for n in names:
-            t = d / n
-            st = state(d, n)
-            if st == "clean":
-                shutil.rmtree(t)
-            elif a.cmd == "remove":
+            t, new, st = d / n, d / f".{n}.tmp", state(d, n)
+            if a.cmd == "remove" and st == "absent":
                 print(f"{ag}: {n} not installed")
                 continue
             if a.cmd == "add":
-                shutil.copytree(REPO / n, t)
-                man[n] = files(t)
+                shutil.rmtree(new, ignore_errors=True)
+                try:  # stage first: a failed copy must leave the old install and manifest intact
+                    shutil.copytree(REPO / n, new)
+                    man[n] = files(new)
+                except BaseException:
+                    shutil.rmtree(new, ignore_errors=True)
+                    raise
+                if st == "clean":
+                    shutil.rmtree(t)
+                new.rename(t)
             else:
+                shutil.rmtree(t)
                 man.pop(n, None)
+            (d / MANIFEST).write_text(json.dumps(man, indent=1), encoding="utf-8")  # per skill, not per run
             print(f"{ag}: {a.cmd} {n} -> {t}")
-        d.mkdir(parents=True, exist_ok=True)
-        (d / MANIFEST).write_text(json.dumps(man, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":
