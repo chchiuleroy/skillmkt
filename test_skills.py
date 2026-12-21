@@ -1,0 +1,81 @@
+import subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+import skills
+
+GOOD = "---\nname: {n}\ndescription: >\n  does a thing\n---\n1. step\n\nOn error: stop.\n"
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        skills.REPO = self.tmp / "repo"
+        self.dst = self.tmp / "dst"
+        self.mk("ok", GOOD.format(n="ok"))
+
+    def mk(self, n, text):
+        (skills.REPO / n).mkdir(parents=True, exist_ok=True)
+        (skills.REPO / n / "SKILL.md").write_text(text, encoding="utf-8")
+
+    def run_cli(self, *args):
+        sys.argv = ["skills.py", *args, "--dest", str(self.dst)] if args[0] in ("add", "remove") else ["skills.py", *args]
+        try:
+            skills.main()
+            return 0
+        except SystemExit as e:
+            return e.code if isinstance(e.code, int) else 1  # sys.exit("msg") counts as failure
+
+    def test_lint(self):
+        self.assertEqual(skills.lint("ok"), [])
+        self.mk("bad", "---\nname: other\ndescription:\n---\n" + "x\n" * 500)
+        msgs = " ".join(m for _, m in skills.lint("bad"))
+        self.assertIn("name must equal", msgs)
+        self.assertIn("empty description", msgs)
+        self.assertIn("limit <500", msgs)
+
+    def test_add_conflict_remove(self):
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 0)
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 0)  # clean -> update
+        (self.dst / "ok" / "SKILL.md").write_text("edited", encoding="utf-8")
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 1)  # user edit protected
+        self.assertEqual(self.run_cli("remove", "ok", "--agent", "claude"), 1)
+        self.assertEqual((self.dst / "ok" / "SKILL.md").read_text(encoding="utf-8"), "edited")
+
+    def test_foreign_and_bad_name(self):
+        (self.dst / "ok").mkdir(parents=True)
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 1)  # not ours
+        self.assertEqual(self.run_cli("add", "../x", "--agent", "claude"), 1)
+
+    def test_source_junction_refused(self):
+        link = skills.REPO / "ok" / "jn"
+        try:
+            ok = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(self.tmp)], capture_output=True).returncode == 0
+        except FileNotFoundError:
+            ok = False
+        if not ok:
+            self.skipTest("cannot create junction")
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 1)
+        self.assertFalse((self.dst / "ok").exists())
+
+    def test_user_empty_dir_counts_as_modified(self):
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 0)
+        (self.dst / "ok" / "mine").mkdir()
+        self.assertEqual(self.run_cli("remove", "ok", "--agent", "claude"), 1)
+        self.assertTrue((self.dst / "ok" / "mine").is_dir())
+
+    def test_source_root_junction_refused(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "SKILL.md").write_text(GOOD.format(n="evil"), encoding="utf-8")
+        try:
+            ok = subprocess.run(["cmd", "/c", "mklink", "/J", str(skills.REPO / "evil"), str(outside)], capture_output=True).returncode == 0
+        except FileNotFoundError:
+            ok = False
+        if not ok:
+            self.skipTest("cannot create junction")
+        self.assertEqual(self.run_cli("add", "evil", "--agent", "claude"), 1)
+        self.assertFalse((self.dst / "evil").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
