@@ -115,6 +115,14 @@ class T(unittest.TestCase):
                 self.run_cli("add", "ok", "--agent", "claude")
         self.assertEqual([p.name for p in self.dst.iterdir() if p.name.startswith(".ok.")], [])
 
+    def test_lint_block_scalar_description(self):
+        body = "---\nname: {n}\n{d}---\n1. x\nerror\n"
+        for n, d, empty in [("p0", "description: |\n", True), ("p1", "description: |\n  hi\n", False),
+                            ("f0", "description: >\n", True), ("k0", "description: |\nfoo: bar\n", True),
+                            ("pl", "description: hello\n", False)]:
+            self.mk(n, body.format(n=n, d=d))
+            self.assertEqual(any("empty description" in m for _, m in skills.lint(n)), empty, n)
+
 
 if __name__ == "__main__":
     unittest.main()
