@@ -123,6 +123,39 @@ class T(unittest.TestCase):
             self.mk(n, body.format(n=n, d=d))
             self.assertEqual(any("empty description" in m for _, m in skills.lint(n)), empty, n)
 
+    def test_report_html(self):
+        self.mk("bad", "---\nname: bad\ndescription: <script>alert(1)</script> & co\n---\n" + "x\n" * 500)
+        out = self.tmp / "r.html"
+        with mock.patch.object(skills, "AGENTS", {"claude": self.dst, "codex": self.tmp / "none"}):
+            self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 0)
+            sys.argv = ["skills.py", "report", "--out", str(out)]
+            skills.main()
+        page = out.read_text(encoding="utf-8")
+        self.assertNotIn("<script>", page)            # escaped, not injected
+        self.assertIn("&lt;script&gt;", page)
+        self.assertIn("limit &lt;500", page)          # lint error shown for the bad skill
+        self.assertIn('class="ok">clean', page)       # installed copy recognised
+        self.assertIn('class="na">absent', page)      # codex side not installed
+
+    def test_report_survives_broken_inputs(self):
+        (skills.REPO / "empty").mkdir()
+        (skills.REPO / "empty" / "SKILL.md").write_text("", encoding="utf-8")
+        (skills.REPO / "binary").mkdir()
+        (skills.REPO / "binary" / "SKILL.md").write_bytes(b"\xff\xfe\x00bad")
+        self.mk("nested", "---\nname: nested\ndescription: real one\nmetadata:\n  note: not a description\n---\n1. x\nerror\n")
+        (self.dst).mkdir()
+        (self.dst / ".skillmkt.json").write_text("{not json", encoding="utf-8")
+        (self.dst / "ok").mkdir()
+        out = self.tmp / "r2.html"
+        with mock.patch.object(skills, "AGENTS", {"claude": self.dst}):
+            sys.argv = ["skills.py", "report", "--out", str(out)]
+            skills.main()
+        page = out.read_text(encoding="utf-8")
+        for name in ("empty", "binary", "nested", "ok"):
+            self.assertIn(f"<code>{name}</code>", page)   # every skill still gets a row
+        self.assertIn("real one", page)
+        self.assertNotIn("not a description", page)         # description stops at the next top-level key
+
 
 if __name__ == "__main__":
     unittest.main()

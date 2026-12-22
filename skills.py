@@ -5,7 +5,7 @@ Distilled from Uber's agent-skill marketplace: one git repo of SKILL.md folders,
 a thin installer, a small linter. Install = copy (no symlinks); a hash manifest
 per destination keeps us from overwriting or deleting files the user edited.
 """
-import argparse, hashlib, json, re, shutil, sys, tempfile
+import argparse, hashlib, html, json, re, shutil, sys, tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent / "skills"
@@ -85,6 +85,59 @@ def targets(a):
     return names, [(ag, Path(a.dest) if a.dest else AGENTS[ag]) for ag in agents]
 
 
+def describe(name):
+    """First ~160 chars of the frontmatter description (handles folded/literal blocks)."""
+    f = REPO / name / "SKILL.md"
+    lines = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+    ends = [i for i, l in enumerate(lines) if l.strip() == "---"]
+    if not lines or lines[0].strip() != "---" or len(ends) < 2:
+        return ""
+    fm = lines[1:ends[1]]
+    i = next((i for i, l in enumerate(fm) if l.startswith("description:")), None)
+    if i is None:
+        return ""
+    parts = [fm[i].split(":", 1)[1].strip().strip(">|-")]
+    for l in fm[i + 1:]:
+        if l.strip() and not l.startswith(" "):  # next top-level key ends the block
+            break
+        parts.append(l.strip())
+    return " ".join(x for x in parts if x)[:160]
+
+
+CSS = """:root{color-scheme:light dark;--ok:#1a7f37;--bad:#cf222e;--warn:#9a6700;--mute:#6e7781}
+@media(prefers-color-scheme:dark){:root{--ok:#3fb950;--bad:#ff7b72;--warn:#d29922;--mute:#8b949e}}
+body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.45rem .6rem;border-bottom:1px solid #8884;vertical-align:top}
+th{font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
+td.ok,span.ok{color:var(--ok);font-weight:600}td.na{color:var(--mute)}td.bad{color:var(--bad);font-weight:600}
+.E{color:var(--bad)}.W{color:var(--warn)}.d{color:var(--mute);font-size:.85rem}code{font-size:.9em}"""
+
+
+def report():
+    """Static, dependency-free HTML overview: lint result + install state per agent."""
+    e, rows = html.escape, []
+    for n in sorted(p.name for p in REPO.iterdir() if p.is_dir()):
+        try:
+            res, desc = lint(n), describe(n)
+            lint_cell = "<td>" + ("<span class=\"ok\">OK</span>" if not res else "<br>".join(
+                f'<span class="{l}">{l}: {e(m)}</span>' for l, m in res)) + "</td>"
+        except (ValueError, OSError) as x:  # one unreadable skill must not sink the whole report
+            desc, lint_cell = "", f'<td><span class="E">E: unreadable ({e(type(x).__name__)})</span></td>'
+        css, sts = {"clean": "ok", "absent": "na"}, []
+        for d in AGENTS.values():
+            try:
+                st = state(d, n)
+            except (ValueError, OSError):
+                st = "unreadable manifest"
+            sts.append(f'<td class="{css.get(st, "bad")}">{e(st)}</td>')
+        rows.append(f'<tr><td><code>{e(n)}</code><div class="d">{e(desc)}</div></td>{lint_cell}{"".join(sts)}</tr>')
+    heads = "".join(f"<th>{e(a)}</th>" for a in AGENTS)
+    return (f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+            f"<title>skillmkt</title><style>{CSS}</style><h1>skillmkt</h1>"
+            f"<table><tr><th>skill</th><th>lint</th>{heads}</tr>{''.join(rows)}</table>"
+            f'<p class="d">{len(rows)} skill{'' if len(rows) == 1 else 's'} in {e(str(REPO))}. clean = installed by skills.py and unmodified.</p>')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -94,7 +147,12 @@ def main():
         if c in ("add", "remove"):
             s.add_argument("--agent", choices=[*AGENTS, "all"], required=True)
             s.add_argument("--dest", help="override install dir (single agent)")
+    sub.add_parser("report").add_argument("--out", default="skillmkt-report.html")
     a = ap.parse_args()
+    if a.cmd == "report":
+        Path(a.out).write_text(report(), encoding="utf-8")
+        print(f"wrote {a.out}")
+        return
     if a.cmd == "lint":
         names = a.names or sorted(p.name for p in REPO.iterdir() if p.is_dir())
         bad = 0

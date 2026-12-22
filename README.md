@@ -6,7 +6,7 @@ Distilled from Uber's engineering post *How Uber Evals 1 Million Agent Skill Inv
 
 ```
 skills/<name>/SKILL.md   # one folder per skill, extra scripts/refs allowed
-skills.py                # list | lint | add | remove
+skills.py                # list | lint | add | remove | report
 test_skills.py           # python -m unittest
 ```
 
@@ -15,6 +15,7 @@ python skills.py lint                      # lint all skills (exit 1 on errors)
 python skills.py list                      # install state per agent
 python skills.py add hello --agent claude  # or codex / all; --dest DIR to override
 python skills.py remove hello --agent claude
+python skills.py report                   # writes skillmkt-report.html: lint + install state per agent, open in a browser
 ```
 
 Defaults: `~/.claude/skills` (Claude Code), `~/.codex/skills` (Codex). Check yours and use `--dest` if different.
