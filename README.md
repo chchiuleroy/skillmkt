@@ -36,3 +36,7 @@ Defaults: `~/.claude/skills` (Claude Code), `~/.codex/skills` (Codex). Check you
   **Warnings**: no numbered steps, no failure-handling text. A pass is a format check, not proof the skill works.
 
 Limits: the swap (delete old, rename new) and the manifest write are separate steps, so a crash or write error between them can leave an install the tool no longer recognises (it then reports CONFLICT; fix by hand); no concurrency lock on the manifest; Codex skill discovery paths are not verified against Codex docs here.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
