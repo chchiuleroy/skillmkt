@@ -1,4 +1,4 @@
-import contextlib, io, pathlib, shutil, subprocess, sys, tempfile, unittest
+import contextlib, io, os, pathlib, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 from pathlib import Path
 
@@ -13,6 +13,20 @@ class T(unittest.TestCase):
         skills.REPO = self.tmp / "repo"
         self.dst = self.tmp / "dst"
         self.mk("ok", GOOD.format(n="ok"))
+
+    def tearDown(self):
+        skills.LANG = "en"
+
+    def cap(self, *argv):
+        """run main() with argv; return (exit code, stdout, stderr)"""
+        sys.argv = ["skills.py", *argv]
+        out, err, rc = io.StringIO(), io.StringIO(), 0
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                skills.main()
+            except SystemExit as e:
+                rc = e.code if isinstance(e.code, int) else 1
+        return rc, out.getvalue(), err.getvalue()
 
     def mk(self, n, text):
         (skills.REPO / n).mkdir(parents=True, exist_ok=True)
@@ -155,6 +169,46 @@ class T(unittest.TestCase):
             self.assertIn(f"<code>{name}</code>", page)   # every skill still gets a row
         self.assertIn("real one", page)
         self.assertNotIn("not a description", page)         # description stops at the next top-level key
+
+    def test_zh_tw_cli_and_fallback(self):
+        self.mk("bare", "---\nname: bare\ndescription: d\n---\njust do it\n")
+        rc, out, _ = self.cap("--lang", "zh-TW", "lint", "bare")
+        self.assertIn("沒有編號步驟", out)
+        self.assertNotIn("no numbered steps", out)
+        self.assertEqual(self.cap("lint", "bare")[1].count("no numbered steps"), 1)  # default stays English
+        with mock.patch.dict(os.environ, {"SKILLMKT_LANG": "zh-TW"}):
+            self.assertIn("沒有編號步驟", self.cap("lint", "bare")[1])             # env var selects language
+        skills.LANG = "zh-TW"
+        self.assertEqual(skills.tr("never translated {x}", x=1), "never translated 1")  # unknown text falls back
+
+    def test_zh_tw_conflict_and_states(self):
+        self.assertEqual(self.run_cli("add", "ok", "--agent", "claude"), 0)
+        (self.dst / "ok" / "SKILL.md").write_text("edited", encoding="utf-8")
+        rc, _, err = self.cap("--lang", "zh-TW", "add", "ok", "--agent", "claude", "--dest", str(self.dst))
+        self.assertEqual(rc, 1)                       # protection is language independent
+        self.assertIn("衝突", err)
+        self.assertIn("本機已修改", err)
+
+    def test_zh_tw_report(self):
+        out = self.tmp / "zh.html"
+        with mock.patch.object(skills, "AGENTS", {"claude": self.dst}):
+            self.assertEqual(self.cap("--lang", "zh-TW", "report", "--out", str(out))[0], 0)
+            page = out.read_text(encoding="utf-8")
+            self.assertIn('<html lang="zh-Hant">', page)
+            self.assertIn("通過", page)
+            self.assertIn("未安裝", page)
+            self.cap("report", "--out", str(out))
+            self.assertIn('<html lang="en">', out.read_text(encoding="utf-8"))
+
+    def test_unencodable_console_does_not_crash(self):
+        raw = io.BytesIO()
+        ascii_out = io.TextIOWrapper(raw, encoding="ascii")  # a console that cannot show Chinese
+        sys.argv = ["skills.py", "--lang", "zh-TW", "list"]
+        with contextlib.redirect_stdout(ascii_out):
+            skills.main()
+            ascii_out.flush()
+        self.assertIn(b"ok claude=", raw.getvalue())
+        self.assertIn(b"?", raw.getvalue())  # replaced, not raised
 
 
 if __name__ == "__main__":
