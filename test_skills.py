@@ -200,15 +200,23 @@ class T(unittest.TestCase):
             self.cap("report", "--out", str(out))
             self.assertIn('<html lang="en">', out.read_text(encoding="utf-8"))
 
+    def run_on(self, stream):
+        sys.argv = ["skills.py", "--lang", "zh-TW", "list"]
+        with contextlib.redirect_stdout(stream):
+            skills.main()
+            stream.flush()
+
     def test_unencodable_console_does_not_crash(self):
         raw = io.BytesIO()
-        ascii_out = io.TextIOWrapper(raw, encoding="ascii")  # a console that cannot show Chinese
-        sys.argv = ["skills.py", "--lang", "zh-TW", "list"]
-        with contextlib.redirect_stdout(ascii_out):
-            skills.main()
-            ascii_out.flush()
+        console = io.TextIOWrapper(raw, encoding="ascii")  # a console that cannot show Chinese (keep a ref: GC would close raw)
+        self.run_on(console)
         self.assertIn(b"ok claude=", raw.getvalue())
-        self.assertIn(b"?", raw.getvalue())  # replaced, not raised
+        self.assertIn(b"\\u672a", raw.getvalue())  # backslash escape keeps the character identifiable (not '?')
+
+    def test_users_own_error_handler_is_respected(self):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="ignore")
+        self.run_on(out)
+        self.assertEqual(out.errors, "ignore")
 
 
 if __name__ == "__main__":

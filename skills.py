@@ -179,8 +179,8 @@ def main():
     global LANG
     LANG = a.lang
     for stream in (sys.stdout, sys.stderr):  # a console that cannot show CJK/paths must not turn a finished action into a crash
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(errors="replace")
+        if getattr(stream, "errors", None) == "strict" and hasattr(stream, "reconfigure"):  # keep the user's own setting
+            stream.reconfigure(errors="backslashreplace")  # \uXXXX keeps a path identifiable, unlike '?'
     if a.cmd == "report":
         Path(a.out).write_text(report(), encoding="utf-8")
         print(tr("wrote {out}", out=a.out))

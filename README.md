@@ -18,7 +18,7 @@ python skills.py remove hello --agent claude
 python skills.py report                   # writes skillmkt-report.html: lint + install state per agent, open in a browser
 ```
 
-Language: `--lang zh-TW` (before the command) or `$env:SKILLMKT_LANG = "zh-TW"` switches messages, lint results and the HTML report to Traditional Chinese; default is English. Skill contents (names, descriptions) are never translated, and `--help` text stays English.
+Language: `--lang zh-TW` (before the command) or `$env:SKILLMKT_LANG = "zh-TW"` switches messages, lint results and the HTML report to Traditional Chinese; default is English. Skill contents (names, descriptions) are never translated, and `--help` text stays English. If your console cannot show Chinese, unprintable characters appear as `\uXXXX` instead of crashing (your own `PYTHONIOENCODING` error handler is left alone).
 
 ```powershell
 python skills.py --lang zh-TW report
